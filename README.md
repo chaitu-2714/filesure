@@ -58,9 +58,14 @@ python build.py
 
 Open `company-search.html` directly in a browser.
 
-## Run local dev server & tests
+## Run local dev server, build & tests
 
 ```powershell
+npm run build
 npm start
 npm test
 ```
+
+## Deploy to Vercel
+
+Includes [`vercel.json`](vercel.json) (`framework: null`, `buildCommand: "npm run build"`, `outputDirectory: "dist"`, and static/SPA rewrites) so Vercel serves `dist/index.html`, `./src/*`, and `./data/companies.csv` cleanly without `Not found` errors.

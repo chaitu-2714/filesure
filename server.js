@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)));
 const PORT = Number(process.env.PORT ?? 4173);
+const HOST = process.env.HOST ?? '127.0.0.1';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -35,17 +36,23 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (!existsSync(resolvedPath) || !statSync(resolvedPath).isFile()) {
-    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('Not found');
-    return;
+  let targetPath = resolvedPath;
+  if (!existsSync(targetPath) || !statSync(targetPath).isFile()) {
+    const spaFallback = resolve(ROOT, 'index.html');
+    if (!extname(relativePath) && existsSync(spaFallback)) {
+      targetPath = spaFallback;
+    } else {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not found');
+      return;
+    }
   }
 
-  const ext = extname(resolvedPath).toLowerCase();
+  const ext = extname(targetPath).toLowerCase();
   res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream' });
-  createReadStream(resolvedPath).pipe(res);
+  createReadStream(targetPath).pipe(res);
 });
 
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`Company search running at http://127.0.0.1:${PORT}`);
+server.listen(PORT, HOST, () => {
+  console.log(`Company search running at http://${HOST}:${PORT}`);
 });
