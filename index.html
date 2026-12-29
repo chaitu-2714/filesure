@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Corporate Registry Analytics Dashboard</title>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('company-search-theme');
+          if (saved === 'light' || saved === 'dark') {
+            document.documentElement.dataset.theme = saved;
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <div class="dashboard-shell">
+
+      <aside class="sidebar" aria-label="Registry filters and overview">
+        <div class="brand-block">
+          <div class="brand-mark" aria-hidden="true">CR</div>
+          <div>
+            <p class="brand-eyebrow">MCA Registry Lens</p>
+            <h2 class="brand-title">Company Analytics</h2>
+          </div>
+        </div>
+
+        <div class="sidebar-section">
+          <h3 class="sidebar-heading">Filter Controls</h3>
+
+          <div class="filter-field">
+            <label for="stateFilter">State / UT</label>
+            <select id="stateFilter">
+              <option value="">All states</option>
+            </select>
+          </div>
+
+          <div class="filter-field">
+            <label for="statusFilter">Registration Status</label>
+            <select id="statusFilter">
+              <option value="">All statuses</option>
+            </select>
+          </div>
+
+          <button type="button" id="clearFiltersBtn" class="sidebar-reset-btn" hidden>
+            Reset active filters
+          </button>
+        </div>
+
+        <div class="sidebar-section">
+          <h3 class="sidebar-heading">Quick Queries</h3>
+          <div class="sidebar-chips" aria-label="Try example searches">
+            <button type="button" class="chip-btn" data-query="chandka textiles">
+              <span>chandka textiles</span>
+              <small>Typo match</small>
+            </button>
+            <button type="button" class="chip-btn" data-query="kilon">
+              <span>kilon</span>
+              <small>Sounds like</small>
+            </button>
+            <button type="button" class="chip-btn" data-query="Everline Foods">
+              <span>Everline Foods</span>
+              <small>Old name</small>
+            </button>
+            <button type="button" class="chip-btn" data-query="U63241UP2023PTC100000">
+              <span>U63241UP2023PTC100000</span>
+              <small>Exact CIN</small>
+            </button>
+            <button type="button" class="chip-btn" data-query="chandika xyzabc">
+              <span>chandika xyzabc</span>
+              <small>Partial drop</small>
+            </button>
+          </div>
+        </div>
+
+        <div class="sidebar-section sidebar-summary-box">
+          <h3 class="sidebar-heading">Dataset Baseline</h3>
+          <dl class="baseline-list">
+            <div>
+              <dt>Companies</dt>
+              <dd>600</dd>
+            </div>
+            <div>
+              <dt>Unique Names</dt>
+              <dd>424</dd>
+            </div>
+            <div>
+              <dt>Repeating Names</dt>
+              <dd>132</dd>
+            </div>
+            <div>
+              <dt>Former Names</dt>
+              <dd>90</dd>
+            </div>
+          </dl>
+        </div>
+      </aside>
+
+      <div class="main-area">
+        <header class="topbar">
+          <div class="topbar-title-row">
+            <h1>Indian Corporate Registry Dashboard</h1>
+
+            <button
+              type="button"
+              id="themeToggleBtn"
+              class="theme-toggle-btn"
+              aria-pressed="false"
+              aria-label="Switch to dark theme"
+            >
+              <span class="theme-option is-selected" data-theme-label="light">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2" />
+                  <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+                </svg>
+                Light
+              </span>
+              <span class="theme-option" data-theme-label="dark">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                Dark
+              </span>
+            </button>
+          </div>
+
+          <section class="search-bar-panel" aria-label="Search companies">
+            <label for="searchInput" class="sr-only">
+              Search by company name, old name, or company number
+            </label>
+            <div class="search-input-wrap">
+              <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2" />
+                <path d="M20 20l-3.5-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+              </svg>
+              <input
+                id="searchInput"
+                type="search"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="Search company name, old name, or CIN (e.g. chandka textiles, Everline Foods, U63241UP…)"
+              />
+              <button
+                type="button"
+                id="clearQueryBtn"
+                class="icon-clear-btn"
+                aria-label="Clear search text"
+                hidden
+              >
+                ×
+              </button>
+              <kbd class="kbd-hint" aria-hidden="true">/</kbd>
+            </div>
+          </section>
+          <p id="numberWarning" class="number-warning" role="status" aria-live="polite" hidden></p>
+        </header>
+
+        <main class="dashboard-content">
+          <section class="kpi-grid" aria-label="Registry summary metrics">
+            <article class="kpi-card">
+              <span class="kpi-label">Matching Entities</span>
+              <strong class="kpi-value" id="kpiMatchValue">—</strong>
+              <span class="kpi-sub" id="kpiMatchSub">Loading dataset…</span>
+            </article>
+
+            <article class="kpi-card">
+              <span class="kpi-label">Total Paid-Up Capital</span>
+              <strong class="kpi-value" id="kpiCapitalValue">—</strong>
+              <span class="kpi-sub" id="kpiCapitalSub">Across matched firms</span>
+            </article>
+
+            <article class="kpi-card">
+              <span class="kpi-label">Active Standing Rate</span>
+              <strong class="kpi-value" id="kpiActiveValue">—</strong>
+              <div class="kpi-progress-track" aria-hidden="true">
+                <div class="kpi-progress-fill" id="kpiActiveBar"></div>
+              </div>
+              <span class="kpi-sub" id="kpiActiveSub">Active firms in view</span>
+            </article>
+
+            <article class="kpi-card">
+              <span class="kpi-label">Name &amp; History Signals</span>
+              <strong class="kpi-value" id="kpiHistoryValue">—</strong>
+              <span class="kpi-sub" id="kpiHistorySub">Former names &amp; repeats</span>
+            </article>
+          </section>
+
+          <section class="charts-grid" id="chartsSection" aria-label="Distribution charts">
+            <article class="chart-card">
+              <div class="chart-header">
+                <div>
+                  <h2>Status Distribution</h2>
+                  <p class="chart-subtitle">Click a status bar to filter results</p>
+                </div>
+                <span class="chart-badge">Cross-filter</span>
+              </div>
+              <div id="statusChart" class="chart-bars"></div>
+            </article>
+
+            <article class="chart-card">
+              <div class="chart-header">
+                <div>
+                  <h2>State Concentration</h2>
+                  <p class="chart-subtitle">Top jurisdictions in view (click to filter)</p>
+                </div>
+                <span class="chart-badge">Top states</span>
+              </div>
+              <div id="stateChart" class="chart-bars"></div>
+            </article>
+          </section>
+
+          <section class="results-toolbar" aria-live="polite">
+            <div class="results-summary-group">
+              <p id="resultsSummary" class="results-summary">Loading companies…</p>
+              <div id="activePills" class="active-pills"></div>
+            </div>
+
+            <div class="toolbar-controls">
+              <div class="sort-control">
+                <label for="sortSelect">Sort</label>
+                <select id="sortSelect">
+                  <option value="relevance">Relevance</option>
+                  <option value="capital-desc">Capital: High to Low</option>
+                  <option value="capital-asc">Capital: Low to High</option>
+                  <option value="date-desc">Incorporated: Newest</option>
+                  <option value="name-asc">Name: A to Z</option>
+                </select>
+              </div>
+
+              <div class="view-toggle" role="group" aria-label="Result layout view">
+                <button
+                  type="button"
+                  id="viewBookBtn"
+                  class="toggle-btn"
+                  aria-pressed="false"
+                >
+                  Book
+                </button>
+                <button
+                  type="button"
+                  id="viewCardsBtn"
+                  class="toggle-btn is-active"
+                  aria-pressed="true"
+                >
+                  Cards
+                </button>
+                <button
+                  type="button"
+                  id="viewTableBtn"
+                  class="toggle-btn"
+                  aria-pressed="false"
+                >
+                  Table
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <section
+            id="bookStage"
+            class="book-stage"
+            aria-label="Company book shelf carousel. Use left and right buttons, drag, or arrow keys to browse; select a book to inspect details."
+            aria-roledescription="carousel"
+            hidden
+          >
+            <div class="book-stage-header">
+              <span class="book-stage-eyebrow">3D Registry Volume Stack</span>
+              <span id="bookStageCount" class="book-stage-count"></span>
+            </div>
+
+            <div id="recoveryBanner" class="recovery-banner" role="status" aria-live="polite" hidden></div>
+
+            <div class="book-viewport" id="bookViewport">
+              <div class="book-board" id="bookBoard">
+                <div class="book-lane">
+                  <div class="book-track" id="bookTrack">
+                    <div class="book-shadows" id="bookShadows" aria-hidden="true"></div>
+                    <div class="book-items" id="bookItems" role="list" aria-label="Matching company books"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="book-controls-wrap">
+              <nav class="book-nav" aria-label="Book carousel navigation">
+                <button
+                  type="button"
+                  id="bookPrevBtn"
+                  class="book-circle-btn"
+                  aria-label="Previous companies"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M15 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  id="bookNextBtn"
+                  class="book-circle-btn"
+                  aria-label="Next companies"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </button>
+              </nav>
+
+              <div class="book-caption" aria-live="polite" aria-atomic="true">
+                <p id="bookCaptionTitle" class="book-caption-title"></p>
+                <p id="bookCaptionMeta" class="book-caption-meta"></p>
+                <p id="bookCaptionDecoded" class="book-caption-decoded"></p>
+                <p id="bookCaptionWhy" class="book-caption-why" hidden></p>
+              </div>
+            </div>
+
+            <div id="bookDetail" class="book-detail" role="dialog" aria-modal="false" aria-label="Company book record" hidden></div>
+            <div id="namesakePanel" class="namesake-panel" role="dialog" aria-modal="false" aria-label="Companies sharing this name" hidden></div>
+          </section>
+
+          <div id="listRecoveryBanner" class="recovery-banner recovery-banner-list" role="status" aria-live="polite" hidden></div>
+          <section id="resultsList" class="results-grid" aria-label="Matching companies"></section>
+
+          <div id="loadMoreWrap" class="load-more-wrap" hidden>
+            <button type="button" id="showAllBtn" class="secondary-btn">Show all matching companies</button>
+          </div>
+
+          <section id="emptyState" class="empty-state" aria-live="polite" hidden></section>
+        </main>
+
+        <footer class="dashboard-footer">
+          <span>Indian Corporate Registry Search · Client-side CSV explorer</span>
+          <span class="version-stamp" id="versionStamp">v5</span>
+        </footer>
+      </div>
+    </div>
+
+    <script type="module" src="./src/app.js"></script>
+  </body>
+</html>
