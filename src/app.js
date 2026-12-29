@@ -3,7 +3,12 @@ import { createBookCarousel } from './book-carousel.js';
 import { checkCompanyNumberFormat } from './cin.js';
 import { parseCsv } from './csv.js';
 import { formatDate, formatInr, formatInrCompact } from './format.js';
-import { buildSearchIndex, searchCompanies } from './search.js';
+import {
+  buildSearchIndex,
+  normaliseText,
+  searchCompanies,
+  suggestCompanyNames,
+} from './search.js';
 
 const INITIAL_RENDER_LIMIT = 80;
 const MAX_STATE_BARS = 6;
@@ -13,6 +18,7 @@ const VALID_THEMES = new Set(['light', 'dark']);
 const elements = {
   themeToggleBtn: document.getElementById('themeToggleBtn'),
   searchInput: document.getElementById('searchInput'),
+  searchSuggestions: document.getElementById('searchSuggestions'),
   numberWarning: document.getElementById('numberWarning'),
   clearQueryBtn: document.getElementById('clearQueryBtn'),
   stateFilter: document.getElementById('stateFilter'),
@@ -547,6 +553,21 @@ function renderEmptyState(emptyState) {
   const actions = document.createElement('div');
   actions.className = 'empty-actions';
 
+  for (const hint of emptyState.nameSuggestions ?? []) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'chip-btn';
+    btn.textContent =
+      hint.source === 'old_name'
+        ? `Did you mean "${hint.suggestedName}" (old name)?`
+        : `Did you mean "${hint.suggestedName}"?`;
+    btn.addEventListener('click', () => {
+      setQuery(hint.suggestedName, { fromChip: true });
+      elements.searchInput.focus();
+    });
+    actions.append(btn);
+  }
+
   for (const hint of emptyState.tokenSuggestions) {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -609,14 +630,94 @@ function renderNumberWarning() {
   }
 }
 
+function renderSearchSuggestions(searchOutcome, trimmedQuery) {
+  if (!elements.searchSuggestions) return;
+
+  if (!trimmedQuery || checkCompanyNumberFormat(trimmedQuery) || /\d{4,}/.test(trimmedQuery)) {
+    elements.searchSuggestions.replaceChildren();
+    elements.searchSuggestions.hidden = true;
+    return;
+  }
+
+  const normQ = normaliseText(trimmedQuery);
+  const suggestions = [];
+  const seen = new Set();
+
+  if (searchOutcome.results.length === 0) {
+    const list =
+      searchOutcome.emptyState?.nameSuggestions ??
+      suggestCompanyNames(appState.index, trimmedQuery, 5);
+    for (const item of list) {
+      if (seen.has(item.suggestedName)) continue;
+      seen.add(item.suggestedName);
+      suggestions.push(item);
+    }
+  } else {
+    const topResult = searchOutcome.results[0];
+    const hasFuzzyOrRecovery =
+      Boolean(searchOutcome.recoveryNote) ||
+      topResult.matchKind === 'fuzzy' ||
+      topResult.matchKind === 'phonetic';
+
+    if (hasFuzzyOrRecovery) {
+      for (const r of searchOutcome.results) {
+        const candidateName =
+          r.matchSource === 'old_name' ? r.company.old_name : r.company.name;
+        if (!candidateName || seen.has(candidateName)) continue;
+        if (normaliseText(candidateName) === normQ) continue;
+        seen.add(candidateName);
+        suggestions.push({
+          suggestedName: candidateName,
+          source: r.matchSource,
+        });
+        if (suggestions.length >= 4) break;
+      }
+    }
+  }
+
+  if (suggestions.length === 0) {
+    elements.searchSuggestions.replaceChildren();
+    elements.searchSuggestions.hidden = true;
+    return;
+  }
+
+  const label = document.createElement('span');
+  label.className = 'search-suggestions-label';
+  label.textContent = 'Did you mean:';
+
+  const nodes = [label];
+  for (const item of suggestions) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'suggestion-pill-btn';
+    btn.textContent = item.suggestedName;
+    if (item.source === 'old_name') {
+      const tag = document.createElement('small');
+      tag.textContent = 'Former name';
+      btn.append(tag);
+    }
+    btn.addEventListener('click', () => {
+      setQuery(item.suggestedName, { fromChip: true });
+      elements.searchInput.focus();
+    });
+    nodes.push(btn);
+  }
+
+  elements.searchSuggestions.replaceChildren(...nodes);
+  elements.searchSuggestions.hidden = false;
+}
+
 function render() {
   renderNumberWarning();
 
-  const { results, totalCompanies, recoveryNote, emptyState } = searchCompanies(appState.index, {
+  const searchOutcome = searchCompanies(appState.index, {
     query: appState.query,
     state: appState.state,
     status: appState.status,
   });
+  const { results, totalCompanies, recoveryNote, emptyState } = searchOutcome;
+
+  renderSearchSuggestions(searchOutcome, appState.query.trim());
 
   const sortedResults = sortSearchResults(results, appState.sortBy);
   const metrics = computeDashboardMetrics(sortedResults, totalCompanies);

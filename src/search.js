@@ -453,13 +453,126 @@ function buildEmptyRecovery(index, rawQuery, queryEntries, queryMatches, stateFi
     }
   }
 
+  const nameSuggestions =
+    rawQuery.trim() && unfilteredCount === 0 ? suggestCompanyNames(index, rawQuery, 5) : [];
+
   return {
     hasFilters,
     unfilteredCount,
     availableStates,
     availableStatuses,
     tokenSuggestions,
+    nameSuggestions,
   };
+}
+
+function scoreRelaxedToken(qt, tt) {
+  if (qt === tt) return 1.0;
+
+  const shortLen = Math.min(qt.length, tt.length);
+  const longLen = Math.max(qt.length, tt.length);
+
+  let prefixSim = 0;
+  if (shortLen >= 3 && (tt.startsWith(qt) || qt.startsWith(tt))) {
+    prefixSim = 0.86 + 0.12 * (shortLen / longLen);
+  }
+
+  let phoneticSim = 0;
+  if (qt.length >= 3 && tt.length >= 3) {
+    const pQ = phoneticKey(qt);
+    const pT = phoneticKey(tt);
+    if (pQ.length >= 3 && pT.length >= 3) {
+      if (pQ === pT) {
+        phoneticSim = 0.85;
+      } else if (Math.min(pQ.length, pT.length) >= 4 && editDistance(pQ, pT) === 1) {
+        phoneticSim = 0.76;
+      }
+    }
+  }
+
+  const dist = editDistance(qt, tt);
+  const editSim = Math.max(0, 1 - dist / longLen);
+
+  return Math.max(prefixSim, phoneticSim, editSim);
+}
+
+/** Suggests closest canonical company or former names for misspelled/wrong search queries. */
+export function suggestCompanyNames(index, rawQuery, maxSuggestions = 5) {
+  const trimmed = String(rawQuery ?? '').trim();
+  const compact = normaliseCompact(trimmed);
+  if (compact.length < 2 || /\d{4,}/.test(compact) || /^[lu]\d{2,}/i.test(trimmed)) {
+    return [];
+  }
+
+  const queryEntries = extractWordEntries(trimmed);
+  if (queryEntries.length === 0) return [];
+  const filteredQuery = queryEntries.filter((e) => !LEGAL_BOILERPLATE.has(e.token));
+  const coreQuery = filteredQuery.length > 0 ? filteredQuery : queryEntries;
+  const compactQuery = coreQuery.map((e) => e.token).join('');
+
+  const seenCandidates = new Set();
+  const scored = [];
+
+  for (const entry of index) {
+    const sources = [
+      { name: entry.company.name, entries: entry.nameEntries, source: 'name' },
+      entry.company.old_name
+        ? { name: entry.company.old_name, entries: entry.oldNameEntries, source: 'old_name' }
+        : null,
+    ].filter(Boolean);
+
+    for (const candidate of sources) {
+      if (seenCandidates.has(candidate.name)) continue;
+      seenCandidates.add(candidate.name);
+
+      const coreField = candidate.entries.filter((e) => !LEGAL_BOILERPLATE.has(e.token));
+      const targetEntries = coreField.length > 0 ? coreField : candidate.entries;
+      if (targetEntries.length === 0) continue;
+
+      let sumSim = 0;
+      let bestToken = 0;
+      for (const qe of coreQuery) {
+        let maxSim = 0;
+        for (const te of targetEntries) {
+          const sim = scoreRelaxedToken(qe.token, te.token);
+          if (sim > maxSim) maxSim = sim;
+        }
+        sumSim += maxSim;
+        if (maxSim > bestToken) bestToken = maxSim;
+      }
+
+      let avgSim = sumSim / coreQuery.length;
+
+      // Also handle missing-space compound queries (e.g. "chandikatextiles")
+      if (coreQuery.length === 1 && compactQuery.length >= 6 && targetEntries.length >= 2) {
+        const joinedField = targetEntries.map((e) => e.token).join('');
+        const compDist = editDistance(compactQuery, joinedField);
+        const compSim = Math.max(0, 1 - compDist / Math.max(compactQuery.length, joinedField.length));
+        if (compSim > avgSim) {
+          avgSim = compSim;
+          bestToken = Math.max(bestToken, compSim);
+        }
+      }
+
+      if (bestToken >= 0.56 && avgSim >= 0.52) {
+        const exactBonus = avgSim >= 0.999 ? 0.05 : 0;
+        const sourceBonus = candidate.source === 'name' ? 0.02 : 0;
+        const lengthPenalty = targetEntries.length * 0.002;
+        scored.push({
+          suggestedName: candidate.name,
+          source: candidate.source,
+          score: avgSim + exactBonus + sourceBonus - lengthPenalty,
+        });
+      }
+    }
+  }
+
+  scored.sort((a, b) => {
+    if (Math.abs(b.score - a.score) > 1e-6) return b.score - a.score;
+    return a.suggestedName.localeCompare(b.suggestedName);
+  });
+
+  return scored.slice(0, maxSuggestions);
 }
 
 /**

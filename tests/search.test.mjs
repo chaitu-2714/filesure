@@ -15,6 +15,7 @@ import {
   editDistance,
   normaliseText,
   searchCompanies,
+  suggestCompanyNames,
   tokenise,
 } from '../src/search.js';
 
@@ -173,6 +174,18 @@ test('empty state reports filter conflicts and single-token recovery hints', () 
   assert.equal(allBad.results.length, 0);
   assert.ok(allBad.emptyState);
   assert.equal(allBad.emptyState.unfilteredCount, 0);
+  assert.equal(allBad.emptyState.nameSuggestions.length, 0);
+
+  // Relaxed company name suggestions for heavily misspelled / truncated names
+  const zeferus = suggestCompanyNames(searchIndex, 'zeferus');
+  assert.ok(zeferus.some((s) => s.suggestedName.startsWith('Zephyrus')));
+
+  const parvti = searchCompanies(searchIndex, { query: 'parvti' });
+  assert.equal(parvti.results.length, 0);
+  assert.ok(parvti.emptyState.nameSuggestions.some((s) => s.suggestedName.startsWith('Parvatiya')));
+
+  const compound = suggestCompanyNames(searchIndex, 'chandikatextiles');
+  assert.ok(compound.some((s) => s.suggestedName === 'Chandika Textiles Private Limited'));
 
   const partialWithOneGood = searchCompanies(searchIndex, {
     query: 'chandka mumbai',
@@ -386,6 +399,7 @@ test('standalone company-search.html supports Light/Dark toggle, v5 stamp, URL h
       'statusFilter',
       'clearFiltersBtn',
       'searchInput',
+      'searchSuggestions',
       'numberWarning',
       'clearQueryBtn',
       'kpiMatchValue',
@@ -555,6 +569,18 @@ test('standalone company-search.html supports Light/Dark toggle, v5 stamp, URL h
   assert.equal(firstLoad.byId.get('recoveryBanner').hidden, false);
   assert.equal(firstLoad.byId.get('recoveryBanner').textContent, 'xyzabc ignored — no company has that word');
   assert.ok(Number(firstLoad.byId.get('kpiMatchValue').textContent) > 0);
+
+  // Search-bar Did-You-Mean suggestions on misspelled queries ("parvti" -> 0 hits -> suggests Parvatiya...)
+  input.value = 'parvti';
+  input.dispatchEvent({ type: 'input' });
+  assert.equal(firstLoad.byId.get('kpiMatchValue').textContent, '0');
+  assert.equal(firstLoad.byId.get('searchSuggestions').hidden, false);
+  const suggestionBtns = findNodesByClass(firstLoad.byId.get('searchSuggestions'), 'suggestion-pill-btn');
+  assert.ok(suggestionBtns.some((b) => b.textContent.includes('Parvatiya')));
+  suggestionBtns[0].dispatchEvent({ type: 'click' });
+  assert.ok(firstLoad.byId.get('searchInput').value.includes('Parvatiya'));
+  assert.ok(Number(firstLoad.byId.get('kpiMatchValue').textContent) >= 1);
+  assert.equal(firstLoad.byId.get('searchSuggestions').hidden, true);
 
   // 5: Shareable URL hash reloads same search & filters, and Back button restores previous hash
   input.value = 'chandka';

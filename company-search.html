@@ -532,6 +532,58 @@ h1 {
   pointer-events: none;
 }
 
+.search-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  margin-top: 0.6rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--border);
+}
+
+.search-suggestions[hidden] {
+  display: none;
+}
+
+.search-suggestions-label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-right: 0.1rem;
+}
+
+.suggestion-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  padding: 0.28rem 0.72rem;
+  border-radius: var(--badge-radius);
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  max-width: 100%;
+  text-align: left;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+
+.suggestion-pill-btn:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+
+.suggestion-pill-btn small {
+  font-size: 0.68rem;
+  font-weight: 700;
+  opacity: 0.82;
+}
+
 /* Number Format Warning */
 .number-warning {
   margin: 0;
@@ -2392,6 +2444,7 @@ html[data-theme="dark"] .chart-fill.fill-under-liquidation {
               </button>
               <kbd class="kbd-hint" aria-hidden="true">/</kbd>
             </div>
+            <div id="searchSuggestions" class="search-suggestions" role="region" aria-label="Did you mean suggestions" hidden></div>
           </section>
           <p id="numberWarning" class="number-warning" role="status" aria-live="polite" hidden></p>
         </header>
@@ -3249,13 +3302,126 @@ function buildEmptyRecovery(index, rawQuery, queryEntries, queryMatches, stateFi
     }
   }
 
+  const nameSuggestions =
+    rawQuery.trim() && unfilteredCount === 0 ? suggestCompanyNames(index, rawQuery, 5) : [];
+
   return {
     hasFilters,
     unfilteredCount,
     availableStates,
     availableStatuses,
     tokenSuggestions,
+    nameSuggestions,
   };
+}
+
+function scoreRelaxedToken(qt, tt) {
+  if (qt === tt) return 1.0;
+
+  const shortLen = Math.min(qt.length, tt.length);
+  const longLen = Math.max(qt.length, tt.length);
+
+  let prefixSim = 0;
+  if (shortLen >= 3 && (tt.startsWith(qt) || qt.startsWith(tt))) {
+    prefixSim = 0.86 + 0.12 * (shortLen / longLen);
+  }
+
+  let phoneticSim = 0;
+  if (qt.length >= 3 && tt.length >= 3) {
+    const pQ = phoneticKey(qt);
+    const pT = phoneticKey(tt);
+    if (pQ.length >= 3 && pT.length >= 3) {
+      if (pQ === pT) {
+        phoneticSim = 0.85;
+      } else if (Math.min(pQ.length, pT.length) >= 4 && editDistance(pQ, pT) === 1) {
+        phoneticSim = 0.76;
+      }
+    }
+  }
+
+  const dist = editDistance(qt, tt);
+  const editSim = Math.max(0, 1 - dist / longLen);
+
+  return Math.max(prefixSim, phoneticSim, editSim);
+}
+
+/** Suggests closest canonical company or former names for misspelled/wrong search queries. */
+function suggestCompanyNames(index, rawQuery, maxSuggestions = 5) {
+  const trimmed = String(rawQuery ?? '').trim();
+  const compact = normaliseCompact(trimmed);
+  if (compact.length < 2 || /\d{4,}/.test(compact) || /^[lu]\d{2,}/i.test(trimmed)) {
+    return [];
+  }
+
+  const queryEntries = extractWordEntries(trimmed);
+  if (queryEntries.length === 0) return [];
+  const filteredQuery = queryEntries.filter((e) => !LEGAL_BOILERPLATE.has(e.token));
+  const coreQuery = filteredQuery.length > 0 ? filteredQuery : queryEntries;
+  const compactQuery = coreQuery.map((e) => e.token).join('');
+
+  const seenCandidates = new Set();
+  const scored = [];
+
+  for (const entry of index) {
+    const sources = [
+      { name: entry.company.name, entries: entry.nameEntries, source: 'name' },
+      entry.company.old_name
+        ? { name: entry.company.old_name, entries: entry.oldNameEntries, source: 'old_name' }
+        : null,
+    ].filter(Boolean);
+
+    for (const candidate of sources) {
+      if (seenCandidates.has(candidate.name)) continue;
+      seenCandidates.add(candidate.name);
+
+      const coreField = candidate.entries.filter((e) => !LEGAL_BOILERPLATE.has(e.token));
+      const targetEntries = coreField.length > 0 ? coreField : candidate.entries;
+      if (targetEntries.length === 0) continue;
+
+      let sumSim = 0;
+      let bestToken = 0;
+      for (const qe of coreQuery) {
+        let maxSim = 0;
+        for (const te of targetEntries) {
+          const sim = scoreRelaxedToken(qe.token, te.token);
+          if (sim > maxSim) maxSim = sim;
+        }
+        sumSim += maxSim;
+        if (maxSim > bestToken) bestToken = maxSim;
+      }
+
+      let avgSim = sumSim / coreQuery.length;
+
+      // Also handle missing-space compound queries (e.g. "chandikatextiles")
+      if (coreQuery.length === 1 && compactQuery.length >= 6 && targetEntries.length >= 2) {
+        const joinedField = targetEntries.map((e) => e.token).join('');
+        const compDist = editDistance(compactQuery, joinedField);
+        const compSim = Math.max(0, 1 - compDist / Math.max(compactQuery.length, joinedField.length));
+        if (compSim > avgSim) {
+          avgSim = compSim;
+          bestToken = Math.max(bestToken, compSim);
+        }
+      }
+
+      if (bestToken >= 0.56 && avgSim >= 0.52) {
+        const exactBonus = avgSim >= 0.999 ? 0.05 : 0;
+        const sourceBonus = candidate.source === 'name' ? 0.02 : 0;
+        const lengthPenalty = targetEntries.length * 0.002;
+        scored.push({
+          suggestedName: candidate.name,
+          source: candidate.source,
+          score: avgSim + exactBonus + sourceBonus - lengthPenalty,
+        });
+      }
+    }
+  }
+
+  scored.sort((a, b) => {
+    if (Math.abs(b.score - a.score) > 1e-6) return b.score - a.score;
+    return a.suggestedName.localeCompare(b.suggestedName);
+  });
+
+  return scored.slice(0, maxSuggestions);
 }
 
 /**
@@ -4160,6 +4326,7 @@ const VALID_THEMES = new Set(['light', 'dark']);
 const elements = {
   themeToggleBtn: document.getElementById('themeToggleBtn'),
   searchInput: document.getElementById('searchInput'),
+  searchSuggestions: document.getElementById('searchSuggestions'),
   numberWarning: document.getElementById('numberWarning'),
   clearQueryBtn: document.getElementById('clearQueryBtn'),
   stateFilter: document.getElementById('stateFilter'),
@@ -4694,6 +4861,21 @@ function renderEmptyState(emptyState) {
   const actions = document.createElement('div');
   actions.className = 'empty-actions';
 
+  for (const hint of emptyState.nameSuggestions ?? []) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'chip-btn';
+    btn.textContent =
+      hint.source === 'old_name'
+        ? `Did you mean "${hint.suggestedName}" (old name)?`
+        : `Did you mean "${hint.suggestedName}"?`;
+    btn.addEventListener('click', () => {
+      setQuery(hint.suggestedName, { fromChip: true });
+      elements.searchInput.focus();
+    });
+    actions.append(btn);
+  }
+
   for (const hint of emptyState.tokenSuggestions) {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -4756,14 +4938,94 @@ function renderNumberWarning() {
   }
 }
 
+function renderSearchSuggestions(searchOutcome, trimmedQuery) {
+  if (!elements.searchSuggestions) return;
+
+  if (!trimmedQuery || checkCompanyNumberFormat(trimmedQuery) || /\d{4,}/.test(trimmedQuery)) {
+    elements.searchSuggestions.replaceChildren();
+    elements.searchSuggestions.hidden = true;
+    return;
+  }
+
+  const normQ = normaliseText(trimmedQuery);
+  const suggestions = [];
+  const seen = new Set();
+
+  if (searchOutcome.results.length === 0) {
+    const list =
+      searchOutcome.emptyState?.nameSuggestions ??
+      suggestCompanyNames(appState.index, trimmedQuery, 5);
+    for (const item of list) {
+      if (seen.has(item.suggestedName)) continue;
+      seen.add(item.suggestedName);
+      suggestions.push(item);
+    }
+  } else {
+    const topResult = searchOutcome.results[0];
+    const hasFuzzyOrRecovery =
+      Boolean(searchOutcome.recoveryNote) ||
+      topResult.matchKind === 'fuzzy' ||
+      topResult.matchKind === 'phonetic';
+
+    if (hasFuzzyOrRecovery) {
+      for (const r of searchOutcome.results) {
+        const candidateName =
+          r.matchSource === 'old_name' ? r.company.old_name : r.company.name;
+        if (!candidateName || seen.has(candidateName)) continue;
+        if (normaliseText(candidateName) === normQ) continue;
+        seen.add(candidateName);
+        suggestions.push({
+          suggestedName: candidateName,
+          source: r.matchSource,
+        });
+        if (suggestions.length >= 4) break;
+      }
+    }
+  }
+
+  if (suggestions.length === 0) {
+    elements.searchSuggestions.replaceChildren();
+    elements.searchSuggestions.hidden = true;
+    return;
+  }
+
+  const label = document.createElement('span');
+  label.className = 'search-suggestions-label';
+  label.textContent = 'Did you mean:';
+
+  const nodes = [label];
+  for (const item of suggestions) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'suggestion-pill-btn';
+    btn.textContent = item.suggestedName;
+    if (item.source === 'old_name') {
+      const tag = document.createElement('small');
+      tag.textContent = 'Former name';
+      btn.append(tag);
+    }
+    btn.addEventListener('click', () => {
+      setQuery(item.suggestedName, { fromChip: true });
+      elements.searchInput.focus();
+    });
+    nodes.push(btn);
+  }
+
+  elements.searchSuggestions.replaceChildren(...nodes);
+  elements.searchSuggestions.hidden = false;
+}
+
 function render() {
   renderNumberWarning();
 
-  const { results, totalCompanies, recoveryNote, emptyState } = searchCompanies(appState.index, {
+  const searchOutcome = searchCompanies(appState.index, {
     query: appState.query,
     state: appState.state,
     status: appState.status,
   });
+  const { results, totalCompanies, recoveryNote, emptyState } = searchOutcome;
+
+  renderSearchSuggestions(searchOutcome, appState.query.trim());
 
   const sortedResults = sortSearchResults(results, appState.sortBy);
   const metrics = computeDashboardMetrics(sortedResults, totalCompanies);
