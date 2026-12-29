@@ -5,13 +5,14 @@ import { fileURLToPath } from 'node:url';
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const DIST = resolve(ROOT, 'dist');
 
-rmSync(DIST, { recursive: true, force: true });
 mkdirSync(DIST, { recursive: true });
 
 for (const entry of ['index.html', 'company-search.html', 'src', 'data']) {
   const srcPath = resolve(ROOT, entry);
+  const destPath = resolve(DIST, entry);
+  rmSync(destPath, { recursive: true, force: true });
   if (existsSync(srcPath)) {
-    cpSync(srcPath, resolve(DIST, entry), { recursive: true });
+    cpSync(srcPath, destPath, { recursive: true });
   }
 }
 
